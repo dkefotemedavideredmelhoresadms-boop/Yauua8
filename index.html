@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Pizzaria - Sala de Energia</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; touch-action: none; font-family: sans-serif; }
+        #objective-panel { position: absolute; top: 20px; right: 20px; width: 220px; background: rgba(0,0,0,0.9); border: 1px solid #0f0; padding: 12px; color: #0f0; z-index: 60; pointer-events: none; }
+        .ui-left { position: absolute; bottom: 30px; left: 20px; pointer-events: auto; z-index: 50; }
+        .ctrl-grid { display: grid; grid-template-columns: repeat(3, 55px); gap: 8px; }
+        .btn { width: 55px; height: 55px; background: rgba(255,255,255,0.1); border: 1px solid #fff; color: white; display: flex; align-items: center; justify-content: center; border-radius: 10px; font-weight: bold; }
+        .door-controls { position: absolute; bottom: 30px; right: 20px; display: flex; flex-direction: column; gap: 10px; z-index: 50; }
+        .btn-door { width: 80px; height: 50px; border: 2px solid #fff; color: white; font-weight: bold; border-radius: 5px; display: flex; align-items: center; justify-content: center; font-size: 11px; text-align: center; background: #444; }
+        #btnFlash { position: absolute; top: 20px; left: 20px; width: 60px; height: 60px; background: #fff; border-radius: 50%; display: none; align-items: center; justify-content: center; font-weight: bold; color: #000; z-index: 100; }
+    </style>
+</head>
+<body>
+
+    <div id="objective-panel">
+        <div style="font-weight: bold; margin-bottom: 8px; border-bottom: 1px solid #0f0;">SISTEMA</div>
+        <div id="obj1" class="obj-item">• Atravesse o Salão</div>
+        <div id="obj2" class="obj-item">• Reative a energia na sala final</div>
+    </div>
+
+    <div id="btnFlash">LANTERNA</div>
+
+    <div class="ui-left">
+        <div class="ctrl-grid">
+            <div></div><div class="btn" id="fwd">↑</div><div></div>
+            <div class="btn" id="lft">←</div><div class="btn" id="bwd">↓</div><div class="btn" id="rgt">→</div>
+        </div>
+    </div>
+
+    <div class="door-controls">
+        <div class="btn-door" id="btn-door-toggle">PORTA<br>(OPEN)</div>
+    </div>
+
+    <script src="https://unpkg.com/three@0.160.0/build/three.js"></script>
+
+    <script>
+        let scene, camera, renderer, player, flashMesh;
+        let doorMesh, doorOpen = true, move = { fwd: false, bwd: false, lft: false, rgt: false };
+        let lon = 180, lat = 0, touchX, touchY, hasFlash = false, flashActive = false;
+        let pwrButton, computer;
+        const colliders = [];
+
+        function init() {
+            scene = new THREE.Scene();
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.body.appendChild(renderer.domElement);
+
+            const wallMat = new THREE.MeshPhongMaterial({ color: 0x1a1a1a });
+            const floorMat = new THREE.MeshPhongMaterial({ color: 0x111111 });
+            const pipeMat = new THREE.MeshPhongMaterial({ color: 0x333333 });
+
+            function createBox(w, h, d, x, y, z, mat, isCollider = true) {
+                const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+                m.position.set(x, y + h/2, z);
+                scene.add(m);
+                if(isCollider) colliders.push(m);
+                return m;
+            }
+
+            // --- 1. ESCRITÓRIO E CORREDOR L --- (O código anterior aqui...)
+            createBox(10, 0.2, 10, 0, -0.1, 0, floorMat); // Escritório
+            createBox(12, 0.2, 4, 11, -0.1, 0, floorMat);  // Corredor Reto
+            createBox(4, 0.2, 10, 15, -0.1, -7, floorMat); // Curva L
+            
+            // --- 2. SALÃO GIGANTE ---
+            createBox(30, 0.2, 30, 15, -0.1, -27, floorMat);
+            
+            // --- 3. MINI CORREDOR PARA A SALA DE ENERGIA ---
+            // Localizado no lado esquerdo do salão (z: -35)
+            createBox(4, 0.2, 8, 0, -0.1, -38, floorMat);
+            createBox(0.5, 4, 8, 2.2, 0, -38, wallMat); 
+            createBox(0.5, 4, 8, -2.2, 0, -38, wallMat);
+
+            // --- 4. SALA DE MANUTENÇÃO (TUBULAÇÃO) ---
+            const maintenancePos = { x: 0, z: -48 };
+            createBox(8, 0.2, 8, maintenancePos.x, -0.1, maintenancePos.z, floorMat);
+            createBox(8, 4, 0.5, maintenancePos.x, 0, maintenancePos.z - 4, wallMat); // Parede Fundo
+            createBox(0.5, 4, 8, maintenancePos.x - 4, 0, maintenancePos.z, wallMat); // Esquerda
+            createBox(0.5, 4, 8, maintenancePos.x + 4, 0, maintenancePos.z, wallMat); // Direita
+
+            // TUBULAÇÕES (Cilindros na parede)
+            for(let i=0; i<3; i++) {
+                let pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 7.8), pipeMat);
+                pipe.rotation.z = Math.PI/2;
+                pipe.position.set(0, 1 + (i*1), maintenancePos.z - 3.7);
+                scene.add(pipe);
+            }
+
+            // COMPUTADOR E PAINEL
+            computer = createBox(1.5, 0.8, 1, -2.5, 0, maintenancePos.z - 3, new THREE.MeshPhongMaterial({color: 0x050505}));
+            const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.5), new THREE.MeshBasicMaterial({color: 0x003300}));
+            screen.position.set(-2.5, 1.2, maintenancePos.z - 2.49);
+            scene.add(screen);
+
+            pwrButton = createBox(0.5, 0.5, 0.2, 2, 1.5, maintenancePos.z - 3.8, new THREE.MeshPhongMaterial({color: 0xaa0000}));
+
+            // PORTA E LUZES
+            doorMesh = createBox(0.4, 3.2, 4.1, 5, 0, 0, new THREE.MeshPhongMaterial({color: 0x444444}));
+            scene.add(new THREE.AmbientLight(0xffffff, 0.05));
+            const mainLight = new THREE.PointLight(0xffffff, 5, 15);
+            mainLight.position.set(0, 3, -48);
+            scene.add(mainLight);
+
+            player = new THREE.Group();
+            player.position.set(0, 1.7, 0);
+            scene.add(player);
+            player.add(camera);
+
+            setupControls();
+            animate();
+        }
+
+        function setupControls() {
+            const b = (id, k) => {
+                const el = document.getElementById(id);
+                el.ontouchstart = (e) => { e.preventDefault(); move[k] = true; };
+                el.ontouchend = () => move[k] = false;
+            };
+            b('fwd','fwd'); b('bwd','bwd'); b('lft','lft'); b('rgt','rgt');
+
+            document.getElementById('btn-door-toggle').onclick = () => { doorOpen = !doorOpen; };
+
+            document.addEventListener('touchstart', (e) => {
+                if(e.target.className.includes('btn')) return;
+                touchX = e.touches[0].pageX; touchY = e.touches[0].pageY;
+                
+                // Interação com o Botão de Energia
+                if(player.position.distanceTo(pwrButton.position) < 3) {
+                    alert("ENERGIA REATIVADA!");
+                    document.getElementById('obj2').classList.add('done');
+                    scene.children.forEach(c => { if(c.type === "PointLight") c.intensity = 15; });
+                }
+            });
+
+            document.addEventListener('touchmove', (e) => {
+                if(e.target.className.includes('btn')) return;
+                lon -= (e.touches[0].pageX - touchX) * 0.4;
+                lat -= (e.touches[0].pageY - touchY) * 0.4;
+                lat = Math.max(-85, Math.min(85, lat));
+                touchX = e.touches[0].pageX; touchY = e.touches[0].pageY;
+            });
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            doorMesh.position.y += ((doorOpen ? 4.8 : 1.6) - doorMesh.position.y) * 0.1;
+            const target = new THREE.Vector3();
+            target.setFromSphericalCoords(1, (90-lat)*Math.PI/180, lon*Math.PI/180);
+            camera.lookAt(player.position.clone().add(target));
+
+            const dir = new THREE.Vector3(); camera.getWorldDirection(dir); dir.y = 0; dir.normalize();
+            const side = new THREE.Vector3().crossVectors(camera.up, dir).normalize();
+            let n = player.position.clone();
+            if(move.fwd) n.addScaledVector(dir, 0.18); if(move.bwd) n.addScaledVector(dir, -0.18);
+            if(move.lft) n.addScaledVector(side, 0.18); if(move.rgt) n.addScaledVector(side, -0.18);
+
+            const pBB = new THREE.Box3().setFromCenterAndSize(n, new THREE.Vector3(0.7, 1.8, 0.7));
+            let hit = false;
+            for(let c of colliders) { if(pBB.intersectsBox(new THREE.Box3().setFromObject(c))) hit = true; }
+            if(!hit) player.position.copy(n);
+            renderer.render(scene, camera);
+        }
+
+        init();
+    </script>
+</body>
+</html>
